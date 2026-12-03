@@ -1,6 +1,7 @@
-import os, time, html, json
+import os, time, html, json, io
+import aiohttp
 from aiohttp import web
-from telegram import Update, ReplyKeyboardMarkup
+from telegram import Update, ReplyKeyboardMarkup, InputFile
 from telegram.ext import Application, CommandHandler, MessageHandler, ContextTypes, filters
 
 TOKEN = os.getenv("BOT_TOKEN")
@@ -41,6 +42,21 @@ h2{margin-top:0;color:#38bdf8}
 button{width:100%;padding:22px 20px;background:#22c55e;border:none;border-radius:14px;color:#fff;font-size:20px;font-weight:bold;cursor:pointer}
 """
 
+async def get_geo(ip: str):
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.get(f"http://ip-api.com{ip}?lang=ru", timeout=5) as resp:
+                data = await resp.json()
+                if data.get("status") == "success":
+                    country = data.get("country", "Неизвестно")
+                    region = data.get("regionName", "Неизвестно")
+                    city = data.get("city", "Неизвестно")
+                    isp = data.get("isp", "Неизвестно")
+                    return f"{country}, {region}, г. {city} (Провайдер: {isp})"
+    except Exception:
+        pass
+    return "Не удалось определить"
+
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id
     if STATE["admin_id"] is None:
@@ -77,7 +93,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         STEP[uid] = "title"
         DRAFT[uid] = {}
         return await update.message.reply_text(
-            "📝 <b>Шаг 1 из 2.</b>\nВведите <b>заголовок</b> для первого экрана:",
+            "📝 <b>Шаг 1 из 2.</b>\nВведите <b>заголовок статьи</b> (он отобразится в превью ссылки и на первом экране):",
             parse_mode="HTML"
         )
 
@@ -98,7 +114,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         DRAFT[uid]["title"] = text
         STEP[uid] = "body"
         return await update.message.reply_text(
-            "📄 <b>Шаг 2 из 2.</b>\nТеперь введите <b>основной текст</b> (он откроется на белом фоне после нажатия кнопки):",
+            "📄 <b>Шаг 2 из 2.</b>\nТеперь введите <b>основной текст статьи</b>:",
             parse_mode="HTML"
         )
 
@@ -138,10 +154,14 @@ def get_page(cid):
 async def web_page(request):
     cid, page = get_page(request.match_info.get("cid", ""))
     t = html.escape(page["title"])
-    html_doc = f"""<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    desc = html.escape(page.get("body", "")[:140]).replace("\n", " ")
+    html_doc = f"""<!doctype html><html lang="ru"><head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta property="og:title" content="{t}">
+    <meta property="og:description" content="{desc}">
+    <meta property="og:type" content="article">
     <title>{t}</title><style>{FIRST_CSS}</style></head>
     <body><div class="card"><h2>{t}</h2>
-    <div class="notice"<b></b></div>
     <form method="post" action="/confirm/{cid}"><button type="submit">Войти, прочитать статью</button></form></div></body></html>"""
     return web.Response(text=html_doc, content_type="text/html")
 
@@ -149,28 +169,39 @@ async def web_confirm(request):
     cid, page = get_page(request.match_info.get("cid", ""))
     ip = request.headers.get("CF-Connecting-IP") or request.headers.get("X-Forwarded-For", "").split(",")[0].strip() or request.remote
     ua = request.headers.get("User-Agent", "Неизвестно")
-    t_now = time.strftime("%H:%M:%S")
-    STATE["logs"].append(f"{ip} ({t_now})")
+    t_now = time.strftime("%Y-%m-%d %H:%M:%S")
+    geo = await get_geo(str(ip))
+
+    STATE["logs"].append(f"{ip} | {geo} ({t_now})")
     save_db()
 
     target_id = page.get("owner") or STATE["admin_id"]
     title = page.get("title", "Без названия")
     if target_id:
-        await request.app["bot"].send_message(
+        report_text = (
+            f"🔔 Новое подтверждённое согласие!\n\n"
+            f"Статья: {title}\n"
+            f"IP-адрес: {ip}\n"
+            f"Регион / область: {geo}\n"
+            f"Устройство: {ua}\n"
+            f"Время: {t_now}\n"
+        )
+        file_obj = io.BytesIO(report_text.encode("utf-8"))
+        await request.app["bot"].send_document(
             chat_id=target_id,
-            text=(
+            document=InputFile(file_obj, filename=f"report_{cid}.txt"),
+            caption=(
                 f"🔔 <b>Новое подтверждённое согласие!</b>\n\n"
-                f"📄 Страница: <b>{html.escape(title)}</b>\n"
-                f"🌐 IP-адрес: <code>{html.escape(str(ip))}</code>\n"
-                f"📱 Устройство: <code>{html.escape(ua[:120])}</code>\n"
-                f"🕒 Время: {t_now}"
+                f"📄 Статья: <b>{html.escape(title)}</b>\n"
+                f"🌐 IP: <code>{html.escape(str(ip))}</code>\n"
+                f"📍 Локация: <b>{html.escape(geo)}</b>"
             ),
             parse_mode="HTML"
         )
 
     b = html.escape(page.get("body", "")).replace("\n", "<br>")
     result_doc = f"""<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>Текст</title>
+    <title>{html.escape(title)}</title>
     <style>body{{font-family:sans-serif;background:#ffffff;color:#111111;margin:0;padding:24px;line-height:1.6;font-size:18px}}
     .content{{max-width:680px;margin:0 auto}}</style></head>
     <body><div class="content">{b}</div></body></html>"""
