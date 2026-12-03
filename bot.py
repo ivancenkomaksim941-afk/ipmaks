@@ -33,12 +33,12 @@ MENU = ReplyKeyboardMarkup(
     resize_keyboard=True
 )
 
-BASE_CSS = """
+FIRST_CSS = """
 body{font-family:sans-serif;background:#0f172a;color:#f8fafc;display:flex;justify-content:center;align-items:center;min-height:100vh;margin:0;padding:16px}
 .card{background:#1e293b;padding:24px;border-radius:16px;max-width:420px;width:100%;box-shadow:0 10px 25px rgba(0,0,0,.4)}
 h2{margin-top:0;color:#38bdf8}
 .notice{background:#334155;padding:12px;border-radius:10px;font-size:13px;color:#cbd5e1;margin:16px 0}
-button{width:100%;padding:22px 24px;background:#22c55e;border:none;border-radius:14px;color:#fff;font-size:22px;font-weight:bold;cursor:pointer}
+button{width:100%;padding:22px 20px;background:#22c55e;border:none;border-radius:14px;color:#fff;font-size:20px;font-weight:bold;cursor:pointer}
 """
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -77,7 +77,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         STEP[uid] = "title"
         DRAFT[uid] = {}
         return await update.message.reply_text(
-            "📝 <b>Шаг 1 из 2.</b>\nВведите <b>заголовок (название)</b> для первого экрана:",
+            "📝 <b>Шаг 1 из 2.</b>\nВведите <b>заголовок</b> для первого экрана:",
             parse_mode="HTML"
         )
 
@@ -98,7 +98,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         DRAFT[uid]["title"] = text
         STEP[uid] = "body"
         return await update.message.reply_text(
-            "📄 <b>Шаг 2 из 2.</b>\nТеперь введите <b>основной текст</b>, который откроется после нажатия «Войти»:",
+            "📄 <b>Шаг 2 из 2.</b>\nТеперь введите <b>основной текст</b> (он откроется на белом фоне после нажатия кнопки):",
             parse_mode="HTML"
         )
 
@@ -132,17 +132,17 @@ def get_page(cid):
         page = STATE["pages"][last_key]
         cid = last_key
     if not page:
-        page = {"title": "Диагностика IPmaks", "body": "Доступ подтверждён."}
+        page = {"title": "Статья", "body": "Текст статьи."}
     return cid, page
 
 async def web_page(request):
     cid, page = get_page(request.match_info.get("cid", ""))
     t = html.escape(page["title"])
     html_doc = f"""<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>{t}</title><style>{BASE_CSS}</style></head>
+    <title>{t}</title><style>{FIRST_CSS}</style></head>
     <body><div class="card"><h2>{t}</h2>
-    <div class="notice">.</div>
-    <form method="post" action="/confirm/{cid}"><button type="submit">Войти</button></form></div></body></html>"""
+    <div class="notice"<b></b></div>
+    <form method="post" action="/confirm/{cid}"><button type="submit">Войти, прочитать статью</button></form></div></body></html>"""
     return web.Response(text=html_doc, content_type="text/html")
 
 async def web_confirm(request):
@@ -168,11 +168,12 @@ async def web_confirm(request):
             parse_mode="HTML"
         )
 
-    t = html.escape(title)
     b = html.escape(page.get("body", "")).replace("\n", "<br>")
     result_doc = f"""<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>{t}</title><style>{BASE_CSS}</style></head>
-    <body><div class="card"><h2>{t}</h2><p>{b}</p></div></body></html>"""
+    <title>Текст</title>
+    <style>body{{font-family:sans-serif;background:#ffffff;color:#111111;margin:0;padding:24px;line-height:1.6;font-size:18px}}
+    .content{{max-width:680px;margin:0 auto}}</style></head>
+    <body><div class="content">{b}</div></body></html>"""
     return web.Response(text=result_doc, content_type="text/html")
 
 async def post_init(app: Application):
