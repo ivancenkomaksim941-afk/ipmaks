@@ -33,6 +33,14 @@ MENU = ReplyKeyboardMarkup(
     resize_keyboard=True
 )
 
+BASE_CSS = """
+body{font-family:sans-serif;background:#0f172a;color:#f8fafc;display:flex;justify-content:center;align-items:center;min-height:100vh;margin:0;padding:16px}
+.card{background:#1e293b;padding:24px;border-radius:16px;max-width:420px;width:100%;box-shadow:0 10px 25px rgba(0,0,0,.4)}
+h2{margin-top:0;color:#38bdf8}
+.notice{background:#334155;padding:12px;border-radius:10px;font-size:13px;color:#cbd5e1;margin:16px 0}
+button{width:100%;padding:22px 24px;background:#22c55e;border:none;border-radius:14px;color:#fff;font-size:22px;font-weight:bold;cursor:pointer}
+"""
+
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id
     if STATE["admin_id"] is None:
@@ -69,7 +77,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         STEP[uid] = "title"
         DRAFT[uid] = {}
         return await update.message.reply_text(
-            "📝 <b>Шаг 1 из 2.</b>\nВведите <b>заголовок (название)</b> для страницы:",
+            "📝 <b>Шаг 1 из 2.</b>\nВведите <b>заголовок (название)</b> для первого экрана:",
             parse_mode="HTML"
         )
 
@@ -90,7 +98,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         DRAFT[uid]["title"] = text
         STEP[uid] = "body"
         return await update.message.reply_text(
-            "📄 <b>Шаг 2 из 2.</b>\nТеперь введите <b>текст внутри страницы</b>:",
+            "📄 <b>Шаг 2 из 2.</b>\nТеперь введите <b>основной текст</b>, который откроется после нажатия «Войти»:",
             parse_mode="HTML"
         )
 
@@ -117,39 +125,36 @@ async def set_domain(update: Update, context: ContextTypes.DEFAULT_TYPE):
     save_db()
     await update.message.reply_text(f"✅ Домен обновлён: <code>{html.escape(STATE['domain'])}</code>", parse_mode="HTML")
 
-async def web_page(request):
-    cid = request.match_info.get("cid", "")
+def get_page(cid):
     page = STATE["pages"].get(cid)
     if not page and STATE["pages"]:
         last_key = list(STATE["pages"].keys())[-1]
         page = STATE["pages"][last_key]
         cid = last_key
     if not page:
-        page = {"title": "Диагностика IPmaks", "body": "Нажмите кнопку ниже, чтобы подтвердить согласие на передачу технических данных."}
+        page = {"title": "Диагностика IPmaks", "body": "Доступ подтверждён."}
+    return cid, page
+
+async def web_page(request):
+    cid, page = get_page(request.match_info.get("cid", ""))
     t = html.escape(page["title"])
-    b = html.escape(page["body"]).replace("\n", "<br>")
     html_doc = f"""<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>{t}</title>
-    <style>body{{font-family:sans-serif;background:#0f172a;color:#f8fafc;display:flex;justify-content:center;align-items:center;min-height:100vh;margin:0;padding:16px}}
-    .card{{background:#1e293b;padding:24px;border-radius:16px;max-width:420px;width:100%;box-shadow:0 10px 25px rgba(0,0,0,.4)}}
-    h2{{margin-top:0;color:#38bdf8}}.notice{{background:#334155;padding:12px;border-radius:10px;font-size:13px;color:#cbd5e1;margin:16px 0}}
-    button{{width:100%;padding:24px 24px;background:#22c55e;border:none;border-radius:14px;color:#fff;font-size:22px;font-weight:bold;cursor:pointer}}</style></head>
-    <body><div class="card"><h2>{t}</h2><p>{b}</p>
-    <div class="notice">⚠️ <b>Уведомление о конфиденциальности:</b> нажимая кнопку ниже, вы даёте явное согласие на передачу вашего IP-адреса и информации о браузере создателю этой ссылки.</div>
-    <form method="post" action="/confirm/{cid}"><button type="submit">Подтверждаю, что готов и даю согласие</button></form></div></body></html>"""
+    <title>{t}</title><style>{BASE_CSS}</style></head>
+    <body><div class="card"><h2>{t}</h2>
+    <div class="notice">.</div>
+    <form method="post" action="/confirm/{cid}"><button type="submit">Войти</button></form></div></body></html>"""
     return web.Response(text=html_doc, content_type="text/html")
 
 async def web_confirm(request):
-    cid = request.match_info.get("cid", "")
-    page = STATE["pages"].get(cid)
+    cid, page = get_page(request.match_info.get("cid", ""))
     ip = request.headers.get("CF-Connecting-IP") or request.headers.get("X-Forwarded-For", "").split(",")[0].strip() or request.remote
     ua = request.headers.get("User-Agent", "Неизвестно")
     t_now = time.strftime("%H:%M:%S")
     STATE["logs"].append(f"{ip} ({t_now})")
     save_db()
 
-    target_id = page["owner"] if page else STATE["admin_id"]
-    title = page["title"] if page else "Без названия"
+    target_id = page.get("owner") or STATE["admin_id"]
+    title = page.get("title", "Без названия")
     if target_id:
         await request.app["bot"].send_message(
             chat_id=target_id,
@@ -162,7 +167,13 @@ async def web_confirm(request):
             ),
             parse_mode="HTML"
         )
-    return web.Response(text="<body style='background:#0f172a;color:#22c55e;font-family:sans-serif;display:flex;justify-content:center;align-items:center;height:100vh'><h2>✅ Согласие подтверждено. Данные переданы.</h2></body>", content_type="text/html")
+
+    t = html.escape(title)
+    b = html.escape(page.get("body", "")).replace("\n", "<br>")
+    result_doc = f"""<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>{t}</title><style>{BASE_CSS}</style></head>
+    <body><div class="card"><h2>{t}</h2><p>{b}</p></div></body></html>"""
+    return web.Response(text=result_doc, content_type="text/html")
 
 async def post_init(app: Application):
     ext_url = os.getenv("RENDER_EXTERNAL_URL")
@@ -195,4 +206,4 @@ def main():
 
 if __name__ == "__main__":
     main()
-      
+    
